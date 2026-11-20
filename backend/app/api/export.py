@@ -1,7 +1,6 @@
 """Export API to generate JSON archive manifests."""
 
 from fastapi import APIRouter, HTTPException
-from app.db.neo4j_setup import get_neo4j_driver
 from app.services.supabase_client import get_supabase
 from app.core.logging import get_logger
 
@@ -20,27 +19,32 @@ async def export_archive(archive_id: str):
         
     files_res = supa_client.table("file_assets").select("file_name, file_type, created_at, storage_path, classification_level").eq("archive_id", archive_id).execute()
     
-    # 2. Fetch Neo4j Graph Data
-    driver = get_neo4j_driver()
+    # 2. Fetch Postgres Graph Data
     nodes = []
     links = []
-    if driver:
-        query = """
-        MATCH (n:Entity {archive_id: $archive_id})
-        OPTIONAL MATCH (n)-[r]->(m:Entity {archive_id: $archive_id})
-        RETURN 
-            collect(DISTINCT {id: n.id, name: n.name, label: head(labels(n)), props: n.properties}) AS nodes,
-            collect(DISTINCT {source: n.id, target: m.id, type: type(r), props: r.properties}) AS links
-        """
-        try:
-            with driver.session() as session:
-                result = session.run(query, {"archive_id": archive_id})
-                record = result.single()
-                if record:
-                    nodes = record["nodes"]
-                    links = [l for l in record["links"] if l.get("target") is not None]
-        except Exception as e:
-            logger.error(f"Failed to fetch graph for export: {e}")
+    try:
+        nodes_res = supa_client.table("extracted_entities").select("id, name, entity_type, properties").eq("archive_id", archive_id).eq("status", "approved").execute()
+        links_res = supa_client.table("extracted_relationships").select("id, source_entity_name, target_entity_name, relation_type, properties").eq("archive_id", archive_id).eq("status", "approved").execute()
+        
+        if nodes_res.data:
+            for n in nodes_res.data:
+                nodes.append({
+                    "id": n["id"],
+                    "name": n["name"],
+                    "label": n["entity_type"],
+                    "props": n["properties"]
+                })
+                
+        if links_res.data:
+            for r in links_res.data:
+                links.append({
+                    "source": r["source_entity_name"],
+                    "target": r["target_entity_name"],
+                    "type": r["relation_type"],
+                    "props": r["properties"]
+                })
+    except Exception as e:
+        logger.error(f"Failed to fetch graph for export: {e}")
 
     # Compile Final Manifest
     manifest = {

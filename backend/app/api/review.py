@@ -3,7 +3,6 @@
 from fastapi import APIRouter, HTTPException, BackgroundTasks
 from pydantic import BaseModel
 from app.services.supabase_client import get_supabase
-from app.services.graph_sync import sync_entity_to_graph, sync_relationship_to_graph
 from app.core.logging import get_logger
 
 logger = get_logger(__name__)
@@ -15,7 +14,7 @@ class ApprovalRequest(BaseModel):
 
 @router.post("/approve")
 async def approve_extraction(req: ApprovalRequest, background_tasks: BackgroundTasks):
-    """Approve an extraction and merge it into Neo4j."""
+    """Approve an extraction."""
     client = get_supabase()
     
     if req.item_type == "entity":
@@ -29,16 +28,7 @@ async def approve_extraction(req: ApprovalRequest, background_tasks: BackgroundT
         # Update Status
         client.table("extracted_entities").update({"status": "approved"}).eq("id", req.item_id).execute()
         
-        # Sync to Neo4j in background
-        background_tasks.add_task(
-            sync_entity_to_graph,
-            entity_id=entity["id"],
-            archive_id=entity["archive_id"],
-            entity_type=entity["entity_type"],
-            name=entity["name"],
-            properties=entity["properties"]
-        )
-        return {"status": "success", "message": "Entity approved and queued for graph sync"}
+        return {"status": "success", "message": "Entity approved"}
 
     elif req.item_type == "relationship":
         result = client.table("extracted_relationships").select("*").eq("id", req.item_id).single().execute()
@@ -48,16 +38,7 @@ async def approve_extraction(req: ApprovalRequest, background_tasks: BackgroundT
         rel = result.data
         client.table("extracted_relationships").update({"status": "approved"}).eq("id", req.item_id).execute()
         
-        background_tasks.add_task(
-            sync_relationship_to_graph,
-            rel_id=rel["id"],
-            archive_id=rel["archive_id"],
-            source_name=rel["source_entity_name"],
-            target_name=rel["target_entity_name"],
-            relation_type=rel["relation_type"],
-            properties=rel["properties"]
-        )
-        return {"status": "success", "message": "Relationship approved and queued for graph sync"}
+        return {"status": "success", "message": "Relationship approved"}
     
     else:
         raise HTTPException(status_code=400, detail="Invalid item_type")

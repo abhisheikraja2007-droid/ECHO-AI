@@ -1,7 +1,7 @@
 import { createClient } from '@/lib/supabase/server'
 import { redirect } from 'next/navigation'
 import Link from 'next/link'
-import { LayoutDashboard, PlusCircle, Shield } from 'lucide-react'
+import { LayoutDashboard, PlusCircle, Shield, Key } from 'lucide-react'
 import SignOutButton from '@/components/SignOutButton'
 
 export default async function DashboardLayout({
@@ -53,6 +53,13 @@ export default async function DashboardLayout({
           >
             <Shield className="h-4 w-4" />
             Privacy Settings
+          </Link>
+          <Link
+            href="/dashboard/api-keys"
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-sm text-zinc-300 hover:text-white hover:bg-zinc-800 transition-colors"
+          >
+            <Key className="h-4 w-4" />
+            API Keys
           </Link>
         </nav>
 

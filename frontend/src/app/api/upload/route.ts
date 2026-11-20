@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getAdminSupabase } from '@/lib/supabase/admin'
-import { requireAuth } from '@/lib/auth/guards'
 
 export async function POST(req: NextRequest) {
   try {
-    const user = await requireAuth()
+    // Auth check — use createClient which reads the cookie
     const supabase = await createClient()
+    const { data: { user }, error: authError } = await supabase.auth.getUser()
+
+    if (authError || !user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    }
 
     const formData = await req.formData()
     const archiveId = formData.get('archiveId') as string
@@ -16,8 +20,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Missing archiveId or files' }, { status: 400 })
     }
 
-    // Verify user has upload permissions using Admin Supabase to bypass RLS recursion
+    // Use Admin Supabase for all DB and storage operations to bypass RLS recursion
     const adminSupabase = getAdminSupabase()
+
+    // Verify user has upload permissions
     const { data: archive, error: archiveError } = await adminSupabase
       .from('archives')
       .select('owner_id')
@@ -49,10 +55,15 @@ export async function POST(req: NextRequest) {
       const fileName = `${crypto.randomUUID()}.${fileExt}`
       const storagePath = `${archiveId}/${fileName}`
 
-      // Upload to Supabase Storage
-      const { error: uploadError } = await supabase.storage
+      // Convert File to Buffer for Node.js runtime compatibility
+      const arrayBuffer = await file.arrayBuffer()
+      const buffer = Buffer.from(arrayBuffer)
+
+      // Upload to Supabase Storage using admin client to bypass storage RLS
+      const { error: uploadError } = await adminSupabase.storage
         .from('private_archives')
-        .upload(storagePath, file, {
+        .upload(storagePath, buffer, {
+          contentType: file.type,
           cacheControl: '3600',
           upsert: false
         })
@@ -61,8 +72,8 @@ export async function POST(req: NextRequest) {
         throw new Error(`Storage upload failed: ${uploadError.message}`)
       }
 
-      // Insert into file_assets
-      const { data: asset, error: assetError } = await supabase
+      // Insert into file_assets using admin client
+      const { data: asset, error: assetError } = await adminSupabase
         .from('file_assets')
         .insert({
           archive_id: archiveId,
@@ -79,8 +90,8 @@ export async function POST(req: NextRequest) {
         throw new Error(`Database insert failed: ${assetError.message}`)
       }
 
-      // Insert ingestion job
-      await supabase
+      // Insert ingestion job using admin client
+      await adminSupabase
         .from('ingestion_jobs')
         .insert({
           file_id: asset.id,
